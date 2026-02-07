@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Snake Game - Heart Path Mode</title>
+  <style>
+    :root {
+      --bg: #0d0f12;
+      --panel: #1d2228;
+      --accent: #ff6b81;
+      --grid: #2c3440;
+      --text: #e6edf3;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Segoe UI", "PingFang SC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .game-wrapper {
+      display: grid;
+      gap: 16px;
+      background: var(--panel);
+      padding: 24px;
+      border-radius: 16px;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+      max-width: 720px;
+      width: 100%;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .title {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+
+    .stats {
+      display: flex;
+      gap: 16px;
+      font-size: 14px;
+    }
+
+    .stat {
+      background: rgba(255, 255, 255, 0.06);
+      padding: 6px 12px;
+      border-radius: 999px;
+    }
+
+    canvas {
+      background: #11161b;
+      border-radius: 12px;
+      border: 2px solid rgba(255, 255, 255, 0.08);
+      display: block;
+      margin: 0 auto;
+    }
+
+    .controls {
+      font-size: 14px;
+      line-height: 1.6;
+      color: rgba(230, 237, 243, 0.8);
+    }
+
+    .highlight {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    button {
+      background: var(--accent);
+      color: #11161b;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: transform 0.2s ease;
+    }
+
+    button:hover {
+      transform: translateY(-1px);
+    }
+
+    @media (max-width: 600px) {
+      canvas {
+        width: 100%;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="game-wrapper">
+    <div class="header">
+      <div class="title">贪吃蛇 · Heart Path 模式</div>
+      <div class="stats">
+        <div class="stat">分数：<span id="score">0</span></div>
+        <div class="stat">模式：<span id="mode">Normal</span></div>
+      </div>
+      <button id="restart">重新开始</button>
+    </div>
+
+    <canvas id="game" width="520" height="520"></canvas>
+
+    <div class="controls">
+      <p>方向键控制移动，禁止 180° 反向。</p>
+      <p>当分数达到 <span class="highlight">5</span> 时触发「爱心轨迹模式」。</p>
+      <p>爱心模式中，蛇会沿着预设路径移动并自动“吃掉”路径点。</p>
+    </div>
+  </div>
+
+  <script>
+    // ==============================
+    // 1. 基础参数与状态
+    // ==============================
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const gridSize = 20; // 单个方块像素尺寸
+    const gridCount = canvas.width / gridSize; // 网格数量
+
+    const NORMAL_MODE = "Normal";
+    const HEART_PATH_MODE = "Heart Path";
+
+    const scoreEl = document.getElementById("score");
+    const modeEl = document.getElementById("mode");
+
+    const restartBtn = document.getElementById("restart");
+
+    let snake = [];
+    let direction = { x: 1, y: 0 };
+    let nextDirection = { x: 1, y: 0 };
+    let fruit = { x: 10, y: 10 };
+    let score = 0;
+    let mode = NORMAL_MODE;
+    let gameLoop = null;
+    let isGameOver = false;
+
+    // 爱心轨迹模式相关
+    let heartPath = [];
+    let heartIndex = 0;
+    let nextHeartTrigger = 5; // 初次触发分数
+
+    // ==============================
+    // 2. 初始化与重置
+    // ==============================
+    function resetGame() {
+      snake = [
+        { x: 6, y: 10 },
+        { x: 5, y: 10 },
+        { x: 4, y: 10 },
+      ];
+      direction = { x: 1, y: 0 };
+      nextDirection = { x: 1, y: 0 };
+      score = 0;
+      mode = NORMAL_MODE;
+      isGameOver = false;
+      heartPath = [];
+      heartIndex = 0;
+      nextHeartTrigger = 5;
+      spawnFruit();
+      updateStats();
+    }
+
+    // ==============================
+    // 3. 核心游戏循环
+    // ==============================
+    function startGame() {
+      if (gameLoop) {
+        clearInterval(gameLoop);
+      }
+      gameLoop = setInterval(() => {
+        if (!isGameOver) {
+          update();
+          render();
+        }
+      }, 150);
+    }
+
+    function update() {
+      if (mode === NORMAL_MODE) {
+        moveSnakeNormal();
+        checkCollisions();
+        checkFruit();
+        checkHeartTrigger();
+      } else {
+        moveSnakeHeart();
+      }
+    }
+
+    // ==============================
+    // 4. 普通模式逻辑
+    // ==============================
+    function moveSnakeNormal() {
+      // 更新方向：禁止 180° 反向
+      if (direction.x + nextDirection.x !== 0 || direction.y + nextDirection.y !== 0) {
+        direction = { ...nextDirection };
+      }
+
+      const head = snake[0];
+      const newHead = {
+        x: head.x + direction.x,
+        y: head.y + direction.y,
+      };
+
+      snake.unshift(newHead);
+
+      // 正常移动时如果没吃到果子则移除尾巴
+      if (!isSamePosition(newHead, fruit)) {
+        snake.pop();
+      }
+    }
+
+    function checkCollisions() {
+      const head = snake[0];
+
+      // 撞墙
+      if (head.x < 0 || head.x >= gridCount || head.y < 0 || head.y >= gridCount) {
+        endGame();
+        return;
+      }
+
+      // 撞到自身
+      for (let i = 1; i < snake.length; i++) {
+        if (isSamePosition(head, snake[i])) {
+          endGame();
+          return;
+        }
+      }
+    }
+
+    function checkFruit() {
+      const head = snake[0];
+      if (isSamePosition(head, fruit)) {
+        score += 1;
+        spawnFruit();
+        updateStats();
+      }
+    }
+
+    function checkHeartTrigger() {
+      if (score >= nextHeartTrigger) {
+        enterHeartMode();
+        nextHeartTrigger += 8;
+      }
+    }
+
+    // ==============================
+    // 5. 爱心轨迹模式逻辑
+    // ==============================
+    function enterHeartMode() {
+      mode = HEART_PATH_MODE;
+      heartPath = generateHeartPath(Math.floor(gridCount / 2), Math.floor(gridCount / 2));
+      heartIndex = 0;
+      updateStats();
+    }
+
+    function moveSnakeHeart() {
+      if (heartIndex >= heartPath.length) {
+        exitHeartMode();
+        return;
+      }
+
+      const nextPoint = heartPath[heartIndex];
+      snake.unshift({ ...nextPoint });
+      heartIndex += 1;
+
+      // 爱心模式中蛇持续增长，不移除尾巴
+      score += 1;
+      updateStats();
+
+      // 将“果子”显示在即将到达的点上
+      if (heartIndex < heartPath.length) {
+        fruit = { ...heartPath[heartIndex] };
+      }
+    }
+
+    function exitHeartMode() {
+      mode = NORMAL_MODE;
+      updateStats();
+
+      // 根据最后两节身体确定一个可用方向
+      if (snake.length >= 2) {
+        const head = snake[0];
+        const neck = snake[1];
+        direction = {
+          x: head.x - neck.x,
+          y: head.y - neck.y,
+        };
+        nextDirection = { ...direction };
+      }
+
+      spawnFruit();
+    }
+
+    // ==============================
+    // 6. 爱心轨迹生成
+    // ==============================
+    function generateHeartPath(centerX, centerY) {
+      // 使用参数方程生成心形曲线点
+      const rawPoints = [];
+      const samples = 120;
+      const scale = 0.9;
+
+      for (let i = 0; i <= samples; i++) {
+        const t = (Math.PI * 2 * i) / samples;
+        const x = 16 * Math.pow(Math.sin(t), 3);
+        const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+        rawPoints.push({
+          x: Math.round(centerX + x * scale * 0.4),
+          y: Math.round(centerY - y * scale * 0.4),
+        });
+      }
+
+      // 将连续点转换为相邻网格路径
+      const path = [];
+      for (let i = 0; i < rawPoints.length; i++) {
+        const current = rawPoints[i];
+        const next = rawPoints[(i + 1) % rawPoints.length];
+        addGridSteps(path, current, next);
+      }
+
+      // 去除连续重复点
+      const compactPath = [];
+      for (const point of path) {
+        const last = compactPath[compactPath.length - 1];
+        if (!last || !isSamePosition(last, point)) {
+          compactPath.push(point);
+        }
+      }
+
+      return compactPath;
+    }
+
+    function addGridSteps(path, start, end) {
+      let current = { ...start };
+      path.push({ ...current });
+
+      while (current.x !== end.x || current.y !== end.y) {
+        const stepX = end.x === current.x ? 0 : end.x > current.x ? 1 : -1;
+        const stepY = end.y === current.y ? 0 : end.y > current.y ? 1 : -1;
+
+        // 优先横向移动，再纵向移动
+        if (stepX !== 0) {
+          current.x += stepX;
+        } else if (stepY !== 0) {
+          current.y += stepY;
+        }
+
+        path.push({ ...current });
+      }
+    }
+
+    // ==============================
+    // 7. 渲染
+    // ==============================
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      drawGrid();
+      drawFruit();
+      drawSnake();
+
+      if (isGameOver) {
+        drawGameOver();
+      }
+    }
+
+    function drawGrid() {
+      ctx.strokeStyle = "#1f2730";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= gridCount; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * gridSize, 0);
+        ctx.lineTo(i * gridSize, canvas.height);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(0, i * gridSize);
+        ctx.lineTo(canvas.width, i * gridSize);
+        ctx.stroke();
+      }
+    }
+
+    function drawSnake() {
+      snake.forEach((segment, index) => {
+        ctx.fillStyle = index === 0 ? "#7ee787" : "#3fb950";
+        ctx.fillRect(segment.x * gridSize, segment.y * gridSize, gridSize, gridSize);
+      });
+    }
+
+    function drawFruit() {
+      ctx.fillStyle = mode === HEART_PATH_MODE ? "#ff6b81" : "#f0883e";
+      ctx.fillRect(fruit.x * gridSize, fruit.y * gridSize, gridSize, gridSize);
+    }
+
+    function drawGameOver() {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.6)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "24px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("游戏结束", canvas.width / 2, canvas.height / 2 - 10);
+      ctx.font = "16px sans-serif";
+      ctx.fillText("点击重新开始按钮", canvas.width / 2, canvas.height / 2 + 20);
+    }
+
+    // ==============================
+    // 8. 工具函数
+    // ==============================
+    function spawnFruit() {
+      const emptyCells = [];
+      for (let x = 0; x < gridCount; x++) {
+        for (let y = 0; y < gridCount; y++) {
+          const occupied = snake.some((segment) => segment.x === x && segment.y === y);
+          if (!occupied) {
+            emptyCells.push({ x, y });
+          }
+        }
+      }
+
+      fruit = emptyCells[Math.floor(Math.random() * emptyCells.length)] || { x: 0, y: 0 };
+    }
+
+    function isSamePosition(a, b) {
+      return a.x === b.x && a.y === b.y;
+    }
+
+    function updateStats() {
+      scoreEl.textContent = score;
+      modeEl.textContent = mode;
+    }
+
+    function endGame() {
+      isGameOver = true;
+    }
+
+    // ==============================
+    // 9. 事件监听
+    // ==============================
+    window.addEventListener("keydown", (event) => {
+      if (mode !== NORMAL_MODE) return;
+
+      switch (event.key) {
+        case "ArrowUp":
+          nextDirection = { x: 0, y: -1 };
+          break;
+        case "ArrowDown":
+          nextDirection = { x: 0, y: 1 };
+          break;
+        case "ArrowLeft":
+          nextDirection = { x: -1, y: 0 };
+          break;
+        case "ArrowRight":
+          nextDirection = { x: 1, y: 0 };
+          break;
+        default:
+          break;
+      }
+    });
+
+    restartBtn.addEventListener("click", () => {
+      resetGame();
+      startGame();
+    });
+
+    // ==============================
+    // 10. 启动游戏
+    // ==============================
+    resetGame();
+    startGame();
+  </script>
+</body>
+</html>
